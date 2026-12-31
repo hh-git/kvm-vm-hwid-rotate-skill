@@ -14,7 +14,7 @@ metadata:
 ## Overview
 
 在 **QEMU 层** 给一台 KVM/OVMF 的 Windows 虚拟机换掉"机器码"字段：
-SMBIOS UUID / BIOS / 主板 / 机箱 / CPU / 内存序列号、NVMe 序列号、两块 e1000e 网卡 MAC，
+SMBIOS UUID / BIOS / 主板 / 机箱 / CPU / 内存序列号、NVMe 序列号（主盘 + games 盘）、网卡 MAC（e1000e / rtl8168），
 外加 guest 里的 `MachineGuid`。不依赖任何 HWID 内核驱动、不需要卡密。
 
 ## When to Use
@@ -23,7 +23,7 @@ SMBIOS UUID / BIOS / 主板 / 机箱 / CPU / 内存序列号、NVMe 序列号、
 - 用户给了一个"内核改机器码"的 exe（如 MyAppService.exe / EAC-boot.sys），但它要卡密
   （c.txt 许可证）或者驱动加载失败（DriverEntry 返回 31 / ERROR_GEN_FAILURE）。
 - VM 的 SMBIOS/序列号/MAC 是写在启动脚本（`-smbios ...`、`-device nvme,serial=...`、
-  `-device e1000e,mac=...`）里的。
+  `-device rtl8168,mac=...` / `-device e1000e,mac=...`）里的。
 
 不适用：VM 的硬件身份来自物理直通卡（GPU UUID、CPU ProcessorId、C: 卷序列号）——那些改不了。
 
@@ -55,8 +55,9 @@ sudo python3 <skill_dir>/scripts/rotate_hwid.py           # 写入 + 备份 *.ba
 
 脚本做的事：
 - 改 `install-win.sh` 里 `-smbios type=1/2/3/4/17` 的 `serial=`（type1 还有 `uuid=`），
-  `-device nvme,...serial=`，两处 `-device e1000e,...mac=`（net0 主网卡 + rpdummy dummy 网卡）；
-- 同步 `vm.env` 的 `VM_UUID / BOARD_SER / SSD_SER / RAM_SER / MAIN_MAC / DUMMY_MAC`；
+  `-device nvme,...serial=`（disk0 主盘 + disk1 games 盘），`-device e1000e|rtl8168,...mac=`
+  （net0 主网卡；旧配置里还有 rpdummy dummy 网卡）；
+- 同步 `vm.env` 的 `VM_UUID / BOARD_SER / SSD_SER / RAM_SER / MAIN_MAC / DUMMY_MAC / GAMES_SER`；
 - 原文件先备份成 `*.bak-hwid-<YYYYmmdd-HHMMSS>`；
 - 值是随机生成的，保持原来的格式（主板 `07D7511_` 前缀 + 10 hex、SSD 前缀 + 6 hex、
   RAM 8 hex 且第二条是第一条前 6 位 + `B2`、MAC 保留 OUI 换后三字节）。
@@ -100,8 +101,8 @@ ACE 等反作弊的设备指纹会读它（见 `references/notes.md`）。
 | `-smbios type=3 serial=` | `Win32_SystemEnclosure.SerialNumber`（机箱） |
 | `-smbios type=4 serial=` | `Win32_Processor.SerialNumber`（CPU 的 SMBIOS 串号） |
 | `-smbios type=17 serial=` | `Win32_PhysicalMemory.SerialNumber`（内存条 SN） |
-| `-device nvme,...,serial=` | `Win32_DiskDrive.SerialNumber`（硬盘 SN） |
-| `-device e1000e,...,mac=` | `Get-NetAdapter.MacAddress` / `GetAdaptersInfo` |
+| `-device nvme,...,serial=` | `Win32_DiskDrive.SerialNumber`（硬盘 SN；两盘则 disk0→SSD_SER，disk1/games→GAMES_SER） |
+| `-device e1000e|rtl8168,...,mac=` | `Get-NetAdapter.MacAddress` / `GetAdaptersInfo` |
 | 注册表 MachineGuid | `HKLM\SOFTWARE\Microsoft\Cryptography\MachineGuid` |
 
 改不了的：CPU `ProcessorId`（CPUID 来自宿主 CPU）、GPU UUID（vfio 直通卡）、C: 卷序列号、
