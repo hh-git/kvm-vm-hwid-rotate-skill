@@ -80,3 +80,20 @@ C: 卷序列号 `BE7F5829`、品牌/型号 `Micro-Star International Co., Ltd.` 
   VM 里鼠标就不动了；用 `qemu_monitor.py 'device_add usb-host,id=usbl...,vendorid=0x046d,productid=0xc539,bus=xhci.0'`
   热透传回去（热插拔设备 QEMU 不会自己重新 attach）。
 - 不要随便 unbind/rebind host 的 xhci 控制器：会把同控制器的键盘一起掉线，得重启 VM 才恢复 USB 透传。
+
+## 2026-12-31 第二轮（配置变了之后又跑了一次）
+
+- install-win.sh 结构相比 12-27 有变化：网卡从 `-device e1000e` 换成了 `-device rtl8168,netdev=net0,mac=...`
+  （只剩 net0 主网卡，没有 dummy 网卡）；多了 games.qcow2 第二块 NVMe（`-device nvme,drive=disk1,serial=...`，
+  对应 vm.env 的 `GAMES_SER`）；type4 的 serial 排在 current-speed 后面；type0 回到 1.J0。
+- `rotate_hwid.py` 已更新为通用版：支持 `-device e1000e|rtl8168|virtio-net,...mac=`，
+  支持多块 nvme（含 disk1/games → GAMES_SER），vm.env 多了 GAMES_SER 的同步。
+- 重启方式：host 上 `sudo systemctl restart gaming-vm.service` 即可（ExecStop=graceful-stop.sh 发
+  ACPI powerdown，约 60s 后 systemd 重新拉起，用新命令行）——比 sendkey 在 guest 里 `shutdown /r` 省事。
+- 轮换后 guest 自动登录（autologon），用 `/opt/hwid/sendkeys_elevrun.py` 发 Win+R 跑 bat
+  （`cmd /c curl.exe ... & call C:\v.bat`，ctrl-shift-ret + alt-y 提权）；HTTP 服务是 `/opt/hwid/srv.py`（8000 端口，chux 用户）。
+- 这轮新值：UUID `9cbb54c1-1ce0-4724-9181-de2ee3a6c4e8`（Windows 显示 C154BB9C-E01C-2447-9181-DE2EE3A6C4E8）、
+  SYS_SER `6FFEA2AF62S1F08`、BOARD `07D7511_AA8EF57D2F`、CHASSIS `0ACB25AE5FE7`、CPU `6A05064978DFF5CC`、
+  RAM `E1B9AE49` / `E1B9AEB2`、SSD `S625NJ0R569808`、GAMES `S625NJ0G8A9825`、MAC `2C:F0:5D:87:09:8B`、
+  MachineGuid `e570079a-296c-481f-ad5e-791c6b44254f`；VM IP 192.168.1.108（又换了一次 DHCP）。
+
