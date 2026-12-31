@@ -25,7 +25,12 @@ SMBIOS UUID / BIOS / 主板 / 机箱 / CPU / 内存序列号、NVMe 序列号（
 - VM 的 SMBIOS/序列号/MAC 是写在启动脚本（`-smbios ...`、`-device nvme,serial=...`、
   `-device rtl8168,mac=...` / `-device e1000e,mac=...`）里的。
 
-不适用：VM 的硬件身份来自物理直通卡（GPU UUID、CPU ProcessorId、C: 卷序列号）——那些改不了。
+**只做第 1~4 步往往不够**：如果目标游戏（如三角洲行动 / ACE）还是报"设备被限制"，见下面
+"设备限制没解除时的补充项" —— ACE/TAS 的设备指纹还吃 GPU UUID、卷序列号、TPM、品牌/型号、
+网关、计算机名、QIMEI 缓存这些不在 QEMU SMBIOS 里的东西。
+
+不可改（物理宿主固定）：CPU `ProcessorId`（CPUID 来自宿主 CPU）、GPU 的物理 PCI 位置/子系统、
+内存料号（`part=` 手改可以）、GPU 驱动版本、公网 IP。
 
 ## 核心思路（为什么在 QEMU 层做）
 
@@ -90,6 +95,36 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\set_machineguid.ps1
 注册表 `HKLM\SOFTWARE\Microsoft\Cryptography\MachineGuid`，立即生效，重启更稳。
 ACE 等反作弊的设备指纹会读它（见 `references/notes.md`）。
 
+## 设备限制没解除时的补充项（实测有效）
+
+前提：先确认"限制"确实还在 —— 三角洲的日志 `Saved\Logs\DeltaForce.log` 是 `^ 0x5C` 存的，
+解出来搜 `SetAccountLimited` / `OnReceivePlayerBanNtf` 能拿到服务端文案和解禁时间。
+ACE 的设备指纹不只 SMBIOS：`ACE-DFS64.dll` 里还有解析 `nvidia-smi -L` 的正则
+（`^GPU [0-9]+: .+\(UUID: GPU-[^)]+\)\s*$`）、`ACE-SSC64.dll` 会动态调 nvapi64.dll。
+
+按收益从高到低：
+
+1. **GPU UUID（nvidia-smi shim）** —— 物理卡固有，改不了真值；把 guest 的
+   `C:\Windows\System32\nvidia-smi.exe` 换成一个 C# 小 shim（`csc.exe` 编译，先
+   `takeown /f` + `icacls /grant *S-1-5-32-544:F`，原文件留 `nvidia-smi.real.exe`），
+   假 UUID 放 `C:\ProgramData\nvshim.uuid`，日志写 `C:\ProgramData\nvshim.log`
+   （实测游戏启动时 ACE 会调 6 次 `nvidia-smi -L`）。shim 要处理 `-L` 和
+   `--query-gpu=...` 两种调用。
+2. **卷序列号（C: / D:）** —— `CreateFileW("\\.\C:", GENERIC_READ|WRITE, FILE_SHARE_READ|WRITE)`
+   整扇区 512B 读-改-写（只改 BPB 0x48 处 8 字节），**别用 .NET FileStream.Seek**（报参数错误）。
+   BitLocker 卷（保护关闭时）也能这样改，改完 `vol c:` 要重启才显示新值。
+3. **TPM** —— 搬走 `/opt/gaming-vm/swtpm-clean/` 目录（先 `manage-bde -status` 确认
+   Protection=Off、无密钥保护器），重启后 Windows 重新 provision 新 EK。
+4. **品牌/型号** —— SMBIOS type0/1/2/3 换另一家（例：ASUS ROG STRIX B650E-F / BIOS 1616），
+   同时把 `QEMU_SUBSYS_VID=0x1043 QEMU_SUBSYS_DID=0x8877` 设成同一家的子系统 ID
+   （定制 QEMU 读这两个 env；不设的话 NIC/xHCI 还是 MSI 的 1462:7D75，跟主板品牌对不上）。
+5. **网关** —— 宿主 `sysctl -w net.ipv4.ip_forward=1` +
+   `iptables -t nat -A POSTROUTING -s 192.168.1.0/24 -o br0 -j MASQUERADE` +
+   FORWARD `-i br0 -o br0` 放行（写进 install-win.sh 头部，每次起 VM 自动加）；
+   客机改静态 IP、网关=宿主 br0 IP（不再是路由器）。改完确认 `ip_forward` 和 NAT 计数在涨。
+6. **计算机名 / QIMEI** —— `Rename-Computer`；删 `C:\ProgramData\Tencent\qimei\*` 和
+   `%APPDATA%\Tencent\qimei\*`。DUID 会随新 MAC 自动重生成。
+
 ## 字段映射
 
 | 改的地方（install-win.sh） | guest 里的字段 |
@@ -105,8 +140,9 @@ ACE 等反作弊的设备指纹会读它（见 `references/notes.md`）。
 | `-device e1000e|rtl8168,...,mac=` | `Get-NetAdapter.MacAddress` / `GetAdaptersInfo` |
 | 注册表 MachineGuid | `HKLM\SOFTWARE\Microsoft\Cryptography\MachineGuid` |
 
-改不了的：CPU `ProcessorId`（CPUID 来自宿主 CPU）、GPU UUID（vfio 直通卡）、C: 卷序列号、
-Windows 安装 ID、网关/公网 IP、内存料号（`part=` 手改也可以改）。
+改不了的：CPU `ProcessorId`（CPUID 来自宿主 CPU）、GPU 的物理 PCI 位置/子系统、
+Windows 安装 ID、公网 IP、内存料号（`part=` 手改也可以改）。
+（GPU UUID / 卷序列号 / TPM / 网关等见上面"补充项"，在 guest 里绕过去。）
 
 ## 坑与注意事项
 
