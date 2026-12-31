@@ -97,3 +97,31 @@ C: 卷序列号 `BE7F5829`、品牌/型号 `Micro-Star International Co., Ltd.` 
   RAM `E1B9AE49` / `E1B9AEB2`、SSD `S625NJ0R569808`、GAMES `S625NJ0G8A9825`、MAC `2C:F0:5D:87:09:8B`、
   MachineGuid `e570079a-296c-481f-ad5e-791c6b44254f`；VM IP 192.168.1.108（又换了一次 DHCP）。
 
+
+## 2026-12-31 第三轮（设备限制仍在 → 补改"不在 QEMU 层"的指纹项）
+
+- 解码 `DeltaForce.log`：`^ 0x5C` 存日志（`前 6 字节不是`）。解出服务端封禁通知（res.reason 6）：
+  "检测到您当前的设备登录过的账号存在违规行为，已限制该设备登录365天…" → 设备限制按设备指纹匹配。
+- ACE 样本里 `ACE-DFS64.dll` 有 `^GPU [0-9]+: .+\(UUID: GPU-[^)]+\)\s*$`（解析 nvidia-smi -L）+ CreatePipe/CreateProcessA，
+  以及 `PoGetDeviceEnvironment`/`TasTenEnvironmentUpLinkPacket`；ACE-SSC64.dll 动态调 nvapi64.dll。
+  → GPU UUID 也是设备指纹的一部分（物理显卡固有不随 SMBIOS 轮换变化）。
+- 这一轮补改的项：
+  1. `swtpm-clean/` 整个搬走（重生成 TPM2 → 新 EK）—— BitLocker 保护关闭时安全；先 `manage-bde -status` 确认。
+  2. 卷序列号：BitLocker 卷在 Linux(qemu-nbd) 改不了（BPB 在 FVE 加密区里）。在客机内用
+     `CreateFileW("\\.\C:", GENERIC_READ|WRITE, FILE_SHARE_READ|WRITE)` 整扇区 512B 读-改-写（只改 0x48 处 8 字节），
+     FVE 层自动加密；重启后 `vol c:` 才显示新值。.**不要用 .NET FileStream.Seek（报参数错误），要用 Win32 API。**
+  3. 品牌/型号：SMBIOS type0/1/2/3 改成另一家（ASUS ROG STRIX B650E-F / BIOS 1616），
+     同时 `QEMU_SUBSYS_VID=0x1043 QEMU_SUBSYS_DID=0x8877`（定制 QEMU 读这两个 env，让 NIC/xHCI 等模拟设备子系统跟主板品牌一致）。
+  4. 网关：宿主 `sysctl ip_forward=1` + `iptables -t nat -A POSTROUTING -s 192.168.1.0/24 -o br0 -j MASQUERADE`
+     + FORWARD in/out br0 放行（塞进 install-win.sh 头部）；客机改静态 IP + 网关=宿主 br0 IP（不再是路由器）。
+  5. 计算机名 Rename-Computer；QIMEI 缓存（C:\ProgramData\Tencent\qimei、%APPDATA%\Tencent\qimei）删掉。
+  6. nvidia-smi shim：客机 csc.exe 编 C# 小程序替换 `C:\Windows\System32\nvidia-smi.exe`（先 `takeown /f` + `icacls /grant *S-1-5-32-544:F`，
+     原文件留 `nvidia-smi.real.exe`）；假 UUID 放 `C:\ProgramData\nvshim.uuid`，调用日志 `C:\ProgramData\nvshim.log`。
+- 仍不可改：CPU ProcessorId、GPU 物理 PCI 位置/子系统（Colorful 0000:7377）、内存料号、GPU 驱动版本。
+
+### 第三轮结果（已解除）
+
+- 22:15:38 / 22:15:39 / 22:15:51 / 22:15:52 / 22:15:58 / 22:15:59 `C:\ProgramData\nvshim.log` 记录到 6 次 `nvidia-smi -L`
+  → 游戏启动时 ACE/启动器确实调 `nvidia-smi -L` 取 GPU UUID，拿到的是 shim 的假 UUID。
+- 用户进游戏后**设备限制解除**（2026-12-31 22:2x）。→ 说明这一轮补的项里 GPU UUID 是关键（前两轮只换 SMBIOS/MAC/磁盘/MachineGuid 不够）。
+- 已清理 guest 内探测残留（ace_probe*.ps1 / ap*.bat / r3_*.ps1 / probe*.out 等），保留 shim 与备份。
