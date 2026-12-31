@@ -104,14 +104,19 @@ def rotate_smbios(text, res):
 
 def rotate_devices(text, res):
     def nv(m):
-        old = m.group(2)
+        seg = m.group(0)
+        mm = re.search(r'serial=([0-9A-Za-z]+)', seg)
+        if not mm:
+            return seg
+        old = mm.group(1)
         v = (old[:-6] + rh(6)) if len(old) > 6 else rh(12)
-        res['SSD_SER'] = v
-        return m.group(1) + v
+        if 'disk1' in seg or 'games' in seg.lower():
+            res['GAMES_SER'] = v
+        else:
+            res['SSD_SER'] = v
+        return seg[:mm.start(1)] + v + seg[mm.end(1):]
 
-    text, n = re.subn(r'(-device nvme[^\n]*serial=)([^,\s]+)', nv, text)
-    if n != 1:
-        sys.stderr.write(f'WARN: nvme serial matches = {n}\n')
+    text = re.sub(r'-device nvme,[^\n]*', nv, text)
 
     def eth(m):
         seg = m.group(0)
@@ -125,12 +130,13 @@ def rotate_devices(text, res):
             res['MAIN_MAC'] = v
         return seg[:mm.start(1)] + v + seg[mm.end(1):]
 
-    text = re.sub(r'-device e1000e,[^\n]*', eth, text)
+    text = re.sub(r'-device (?:e1000e|rtl8168|virtio-net(?:-pci)?),[^\n]*', eth, text)
     return text
 
 
 ENV_MAP = [('VM_UUID', 'UUID'), ('BOARD_SER', 'BOARD_SER'), ('SSD_SER', 'SSD_SER'),
-           ('RAM_SER', 'RAM_SER'), ('MAIN_MAC', 'MAIN_MAC'), ('DUMMY_MAC', 'DUMMY_MAC')]
+           ('RAM_SER', 'RAM_SER'), ('MAIN_MAC', 'MAIN_MAC'), ('DUMMY_MAC', 'DUMMY_MAC'),
+           ('GAMES_SER', 'GAMES_SER')]
 
 
 def update_env(text, res):
@@ -162,7 +168,7 @@ def main():
 
     print('=== new values ===')
     for k in ('UUID', 'SYS_SER', 'BOARD_SER', 'CHASSIS_SER', 'CPU_SER', 'RAM_SER', 'RAM_SER2',
-              'SSD_SER', 'MAIN_MAC', 'DUMMY_MAC'):
+              'SSD_SER', 'GAMES_SER', 'MAIN_MAC', 'DUMMY_MAC'):
         if k in res:
             print(f'{k}={res[k]}')
 
