@@ -179,4 +179,5 @@ sudo cp vm.env.bak-hwid-<ts> vm.env
 - `scripts/verify_hwid.ps1` — guest 内验证/打印全部机器码字段
 - `scripts/set_machineguid.ps1` — guest 内换 MachineGuid
 - `scripts/qemu_monitor.py` — 向 QEMU HMP monitor socket 发命令（info usb / device_add / sendkey ...）
+- `scripts/nvidia-smi-shim.cs` — 假 nvidia-smi 的 C# 源码（给 ACE 喂假 GPU UUID，见"补充项"第 1 条）
 - `references/notes.md` — 本次实战记录：驱动路线为什么不行、ACE 采集面、实测值
